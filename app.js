@@ -543,6 +543,31 @@ app.command('/month', async ({ ack, client, payload, context, command }) => {
   });
 });
 
+const BRINKS_PICKUP_START = '2026-09-09';
+const BRINKS_PICKUP_INTERVAL_DAYS = 14;
+
+function calendarDaysBetween(startYmd, endYmd) {
+  const [startYear, startMonth, startDay] = startYmd.split('-').map(Number);
+  const [endYear, endMonth, endDay] = endYmd.split('-').map(Number);
+  const startUtc = Date.UTC(startYear, startMonth - 1, startDay);
+  const endUtc = Date.UTC(endYear, endMonth - 1, endDay);
+  return Math.round((endUtc - startUtc) / 86400000);
+}
+
+function isBrinksPickupDate(ymd) {
+  const days = calendarDaysBetween(BRINKS_PICKUP_START, ymd);
+  return days >= 0 && days % BRINKS_PICKUP_INTERVAL_DAYS === 0;
+}
+
+function addCalendarDays(ymd, days) {
+  const [year, month, day] = ymd.split('-').map(Number);
+  const shifted = new Date(Date.UTC(year, month - 1, day + days));
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(shifted.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 function formatBusinessCalendarDate(ymd) {
   const [, month, day] = ymd.split('-').map(Number);
   const monthNames = [
@@ -623,6 +648,31 @@ async function postFilterChangeReminders({
   const api = client || app.client;
   await api.chat.postMessage(payload);
   return { posted: true, filters: due_filters, date };
+}
+
+async function postBrinksPickupReminder({
+  teamId,
+  channelId,
+  token,
+  client,
+  date,
+}) {
+  console.log(`Posting Brinks pickup reminder for ${teamId} (pickup ${date})`);
+  const text = `<!channel> Brinks pickup is tomorrow (${formatBusinessCalendarDate(date)}).`;
+  const payload = {
+    channel: channelId,
+    text,
+    blocks: [
+      {
+        type: 'section',
+        text: { type: 'mrkdwn', text },
+      },
+    ],
+  };
+  if (token) payload.token = token;
+
+  const api = client || app.client;
+  await api.chat.postMessage(payload);
 }
 
 async function postWeekly({ teamId, channelId, token, client }) {
@@ -1072,6 +1122,7 @@ app.command('/boilout-setup', async ({ command, ack, client, context }) => {
       `Boilout channel: <#${settings.channels.boilout}>`,
       `BOH channel: <#${settings.channels.boh_general}>`,
       `Test channel: <#${settings.channels.test_channel}>`,
+      `Brinks pickup channel: ${settings.channels.brinks_pickup ? `<#${settings.channels.brinks_pickup}>` : '(not set)'}`,
       `Notify: ${settings.channels.notify_user || '(not set)'}`,
       `Admins: ${settings.admin_user_ids.map((id) => `<@${id}>`).join(', ') || '(none)'}`,
       `Timezone: ${settings.timezone}`,
@@ -1262,6 +1313,27 @@ async function runForConfiguredWorkspaces(fn, label) {
           }),
         'filter reminders',
       );
+    },
+    { timezone: DEFAULT_TIMEZONE },
+  );
+
+  cron.schedule(
+    '0 22 * * *',
+    () => {
+      runForConfiguredWorkspaces((settings, token) => {
+        const channelId = settings.channels.brinks_pickup;
+        if (!channelId) return;
+        const timezone = settings.timezone || DEFAULT_TIMEZONE;
+        const today = getTodayDateString(new Date(), timezone);
+        const pickupDate = addCalendarDays(today, 1);
+        if (!isBrinksPickupDate(pickupDate)) return;
+        return postBrinksPickupReminder({
+          teamId: settings.workspaceId,
+          channelId,
+          token,
+          date: pickupDate,
+        });
+      }, 'Brinks pickup reminder');
     },
     { timezone: DEFAULT_TIMEZONE },
   );

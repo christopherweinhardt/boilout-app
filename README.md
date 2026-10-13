@@ -38,6 +38,7 @@ Visit `https://YOUR_PUBLIC_HOST/slack/install` (or `http://localhost:3000/slack/
    | `channels.boilout` | Image submit flow, Monday 9am weekly schedule, and 1st-of-month 9am monthly schedule |
    | `channels.boh_general` | Daily 6pm filter reminders |
    | `channels.test_channel` | `/filter-reminder` target (optional; defaults to `boh_general`) |
+   | `channels.brinks_pickup` | Brinks pickup reminder at 10pm the night before each pickup, every 14 days starting September 9, 2026 (optional; skipped when unset) |
    | `channels.notify_user` | User or DM to notify when a boilout is submitted |
    | `admin_user_ids` | Users allowed to run `/quiz`, `/filter-reminder`, and `/post-week` |
    | `timezone` | Calendar dates for “today” (cron still fires on America/New_York) |

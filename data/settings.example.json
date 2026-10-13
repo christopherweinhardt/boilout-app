@@ -3,6 +3,7 @@
     "boilout": "C0123456789",
     "boh_general": "C0123456789",
     "test_channel": "C0123456789",
+    "brinks_pickup": "C0123456789",
     "notify_user": "U0123456789"
   },
   "admin_user_ids": ["U0123456789"],
