@@ -101,7 +101,15 @@ async function listConfiguredWorkspaces() {
   const result = [];
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.name === 'installations') continue;
-    const settings = await loadSettings(entry.name);
+    let settings;
+    try {
+      settings = await loadSettings(entry.name);
+    } catch (err) {
+      console.error(
+        `Skipping ${entry.name}: failed to read settings (${err.message})`,
+      );
+      continue;
+    }
     if (settings && isConfigured(settings)) {
       result.push(settings);
     }

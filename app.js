@@ -1,4 +1,5 @@
 const { App } = require('@slack/bolt');
+const { WebClient } = require('@slack/web-api');
 const fs = require('node:fs');
 const path = require('node:path');
 const APP_HOME = require('./views/app_home.json');
@@ -232,6 +233,12 @@ async function requireConfiguredSettings(teamId, client, channel, user) {
 
 async function getBotToken(workspaceId) {
   return fetchBotToken(installationStore, INSTALLATIONS_DIR, workspaceId);
+}
+
+// Org-wide tokens only resolve a channel when the call names that workplace.
+function slackApi({ token, teamId, client }) {
+  if (client) return client;
+  return new WebClient(token, { teamId });
 }
 
 app.message(async ({ message, logger, client, context }) => {
@@ -621,6 +628,7 @@ async function postFilterChangeReminders({
 }) {
   const due_filters = await getTodayFilterChanges(teamId, date, timezone);
   if (due_filters.length === 0) {
+    console.log(`Filter reminder: nothing due on ${date} for ${teamId}`);
     return { posted: false, filters: [], date };
   }
 
@@ -643,10 +651,11 @@ async function postFilterChangeReminders({
       },
     ],
   };
-  if (token) payload.token = token;
-
-  const api = client || app.client;
+  const api = slackApi({ token, teamId, client });
   await api.chat.postMessage(payload);
+  console.log(
+    `Filter reminder posted for ${teamId} to ${channelId} on ${date}: ${due_filters.map((f) => f.machine.name).join(', ')}`,
+  );
   return { posted: true, filters: due_filters, date };
 }
 
@@ -669,9 +678,7 @@ async function postBrinksPickupReminder({
       },
     ],
   };
-  if (token) payload.token = token;
-
-  const api = client || app.client;
+  const api = slackApi({ token, teamId, client });
   await api.chat.postMessage(payload);
 }
 
@@ -679,7 +686,7 @@ async function postWeekly({ teamId, channelId, token, client }) {
   console.log(`Posting weekly schedule for ${teamId}`);
   const date = new Date();
   const week_boilouts = await getWeekSchedule(teamId, date);
-  const api = client || app.client;
+  const api = slackApi({ token, teamId, client });
 
   let schedule = JSON.parse(JSON.stringify(WEEKLY_SCHEDULE));
   let header = `*Week of ${getWeekStartText()}*`;
@@ -689,7 +696,6 @@ async function postWeekly({ teamId, channelId, token, client }) {
     channel: channelId,
     text: 'This weeks boilout schedule:',
   };
-  if (token) message.token = token;
 
   if (
     week_boilouts.boilouts.length === 0 &&
@@ -744,9 +750,9 @@ async function postMonthly({ teamId, channelId, token }) {
     text: 'This months boilout schedule:',
     blocks: schedule,
   };
-  if (token) message.token = token;
 
-  await app.client.chat.postMessage(message);
+  const api = slackApi({ token, teamId });
+  await api.chat.postMessage(message);
 }
 
 function updateQuestionStats(teamId, feedback) {
@@ -1248,12 +1254,17 @@ app.event('app_home_opened', async ({ event, client, logger }) => {
 
 async function runForConfiguredWorkspaces(fn, label) {
   const workspaces = await listConfiguredWorkspaces();
+  console.log(`${label}: ${workspaces.length} configured workplace(s)`);
   for (const settings of workspaces) {
     try {
       const token = await getBotToken(settings.workspaceId);
       await fn(settings, token);
     } catch (err) {
-      console.error(`${label} failed for ${settings.workspaceId}:`, err);
+      const reason = err?.data?.error || err?.message || err;
+      console.error(
+        `${label} failed for ${settings.workspaceId} (${reason}):`,
+        err,
+      );
     }
   }
 }
@@ -1269,7 +1280,7 @@ async function runForConfiguredWorkspaces(fn, label) {
 
   cron.schedule(
     '0 9 * * 1',
-    () => {
+    () =>
       runForConfiguredWorkspaces(
         (settings, token) =>
           postWeekly({
@@ -1278,14 +1289,13 @@ async function runForConfiguredWorkspaces(fn, label) {
             token,
           }),
         'weekly schedule',
-      );
-    },
+      ),
     { timezone: DEFAULT_TIMEZONE },
   );
 
   cron.schedule(
     '0 9 1 * *',
-    () => {
+    () =>
       runForConfiguredWorkspaces(
         (settings, token) =>
           postMonthly({
@@ -1294,14 +1304,13 @@ async function runForConfiguredWorkspaces(fn, label) {
             token,
           }),
         'monthly schedule',
-      );
-    },
+      ),
     { timezone: DEFAULT_TIMEZONE },
   );
 
   cron.schedule(
     '0 18 * * *',
-    () => {
+    () =>
       runForConfiguredWorkspaces(
         (settings, token) =>
           postFilterChangeReminders({
@@ -1312,14 +1321,13 @@ async function runForConfiguredWorkspaces(fn, label) {
             timezone: settings.timezone,
           }),
         'filter reminders',
-      );
-    },
+      ),
     { timezone: DEFAULT_TIMEZONE },
   );
 
   cron.schedule(
     '0 22 * * *',
-    () => {
+    () =>
       runForConfiguredWorkspaces((settings, token) => {
         const channelId = settings.channels.brinks_pickup;
         if (!channelId) return;
@@ -1333,8 +1341,7 @@ async function runForConfiguredWorkspaces(fn, label) {
           token,
           date: pickupDate,
         });
-      }, 'Brinks pickup reminder');
-    },
+      }, 'Brinks pickup reminder'),
     { timezone: DEFAULT_TIMEZONE },
   );
 
