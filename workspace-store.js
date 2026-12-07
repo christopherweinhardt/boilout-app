@@ -48,6 +48,7 @@ function normalizeSettings(raw, workspaceId) {
       boh_general: channels.boh_general,
       test_channel: channels.test_channel || channels.boh_general,
       brinks_pickup: channels.brinks_pickup,
+      catering: channels.catering,
       notify_user: channels.notify_user,
     },
     admin_user_ids: Array.isArray(raw.admin_user_ids) ? raw.admin_user_ids : [],

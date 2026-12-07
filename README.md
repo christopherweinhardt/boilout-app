@@ -12,7 +12,7 @@ Socket Mode carries events. A public HTTPS URL is still required for the OAuth i
    - App ID, Client ID, Client Secret, Signing Secret
    - App-Level Token (`xapp-...`)
 4. Under **OAuth & Permissions**, confirm the redirect URL is `https://YOUR_PUBLIC_HOST/slack/oauth_redirect`.
-5. Copy [`.env.example`](.env.example) to `.env` and fill those values. Set `SLACK_STATE_SECRET` to a long random string.
+5. Copy [`.env.example`](.env.example) to `.env` and fill those values. Set `SLACK_STATE_SECRET` to a long random string. Set `OPENAI_API_KEY` so the bot can read catering orders. `OPENAI_MODEL` is optional.
 
 ```bash
 npm install
@@ -39,6 +39,7 @@ Visit `https://YOUR_PUBLIC_HOST/slack/install` (or `http://localhost:3000/slack/
    | `channels.boh_general` | Daily 6pm filter reminders |
    | `channels.test_channel` | `/filter-reminder` target (optional; defaults to `boh_general`) |
    | `channels.brinks_pickup` | Brinks pickup reminder at 10pm the night before each pickup, every 14 days starting September 9, 2026 (optional; skipped when unset) |
+   | `channels.catering` | Catering channel. New orders are read from text or receipt images and reminded at 9:00 AM Eastern on the pickup day (optional; skipped when unset). Needs `OPENAI_API_KEY`. |
    | `channels.notify_user` | User or DM to notify when a boilout is submitted |
    | `admin_user_ids` | Users allowed to run `/quiz`, `/filter-reminder`, and `/post-week` |
    | `timezone` | Calendar dates for “today” (cron still fires on America/New_York) |
@@ -57,6 +58,7 @@ data/
     config.json                             # fryers
     quiz-responses.json
     question-stats.json
+    catering-orders.json                    # saved catering reminders
 ```
 
 Slash commands: `/week`, `/post-week`, `/month`, `/quiz`, `/filter-reminder`, `/boilout-setup`.

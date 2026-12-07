@@ -41,6 +41,11 @@ const {
   createInstallationStore,
   fetchBotToken,
 } = require('./installation-store');
+const {
+  handleCateringMessage,
+  postDueCateringReminders,
+  isCateringCatchUpWindow,
+} = require('./catering');
 
 const quizData = require('./quiz-data');
 
@@ -247,11 +252,27 @@ app.message(async ({ message, logger, client, context }) => {
     if (message.subtype && message.subtype !== 'file_share') return;
     const teamId = resolveWorkspaceId({ context, message });
     const settings = await loadSettings(teamId);
+    if (!settings) return;
+
+    if (
+      settings.channels.catering &&
+      message.channel === settings.channels.catering
+    ) {
+      await handleCateringMessage({
+        message,
+        client,
+        teamId,
+        timezone: settings.timezone || DEFAULT_TIMEZONE,
+        token: context.botToken,
+      });
+      return;
+    }
+
     const submitChannels = [
-      settings?.channels?.boilout,
-      settings?.channels?.test_channel,
+      settings.channels.boilout,
+      settings.channels.test_channel,
     ].filter(Boolean);
-    if (!settings || !submitChannels.includes(message.channel)) return;
+    if (!submitChannels.includes(message.channel)) return;
 
     if (message.files && message.files.length > 0) {
       const imageFiles = message.files.filter((f) =>
@@ -1129,6 +1150,7 @@ app.command('/boilout-setup', async ({ command, ack, client, context }) => {
       `BOH channel: <#${settings.channels.boh_general}>`,
       `Test channel: <#${settings.channels.test_channel}>`,
       `Brinks pickup channel: ${settings.channels.brinks_pickup ? `<#${settings.channels.brinks_pickup}>` : '(not set)'}`,
+      `Catering channel: ${settings.channels.catering ? `<#${settings.channels.catering}>` : '(not set)'}`,
       `Notify: ${settings.channels.notify_user || '(not set)'}`,
       `Admins: ${settings.admin_user_ids.map((id) => `<@${id}>`).join(', ') || '(none)'}`,
       `Timezone: ${settings.timezone}`,
@@ -1252,6 +1274,15 @@ app.event('app_home_opened', async ({ event, client, logger }) => {
   }
 });
 
+function postCateringReminders(settings, token) {
+  return postDueCateringReminders({
+    teamId: settings.workspaceId,
+    channelId: settings.channels.catering,
+    token,
+    timezone: settings.timezone || DEFAULT_TIMEZONE,
+  });
+}
+
 async function runForConfiguredWorkspaces(fn, label) {
   const workspaces = await listConfiguredWorkspaces();
   console.log(`${label}: ${workspaces.length} configured workplace(s)`);
@@ -1277,6 +1308,20 @@ async function runForConfiguredWorkspaces(fn, label) {
   }
 
   await app.start();
+
+  if (isCateringCatchUpWindow(new Date())) {
+    await runForConfiguredWorkspaces(
+      postCateringReminders,
+      'catering reminder catch-up',
+    );
+  }
+
+  cron.schedule(
+    '0 9 * * *',
+    () =>
+      runForConfiguredWorkspaces(postCateringReminders, 'catering reminders'),
+    { timezone: DEFAULT_TIMEZONE },
+  );
 
   cron.schedule(
     '0 9 * * 1',
