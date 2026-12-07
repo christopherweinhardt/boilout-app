@@ -180,11 +180,26 @@ function escapeMrkdwn(value) {
     .replace(/>/g, '&gt;');
 }
 
-function formatCateringReminder(order) {
-  const when = order.pickup_time
-    ? `today at ${escapeMrkdwn(order.pickup_time)}`
-    : 'today';
-  const lines = [`*Catering pickup ${when}*`];
+function formatCalendarDate(ymd) {
+  const [, month, day] = ymd.split('-').map(Number);
+  const monthNames = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+  return `${monthNames[month - 1]} ${day}`;
+}
+
+function appendOrderDetails(lines, order) {
   const customer = [order.customer_name, order.customer_phone]
     .filter(Boolean)
     .map(escapeMrkdwn);
@@ -205,6 +220,14 @@ function formatCateringReminder(order) {
     });
   if (itemLines.length > 0) lines.push('', ...itemLines);
   if (order.total) lines.push('', `Total: ${escapeMrkdwn(order.total)}`);
+}
+
+function formatCateringReminder(order) {
+  const when = order.pickup_time
+    ? `today at ${escapeMrkdwn(order.pickup_time)}`
+    : 'today';
+  const lines = [`*Catering pickup ${when}*`];
+  appendOrderDetails(lines, order);
   if (order.permalink) {
     const url = String(order.permalink)
       .replace(/&/g, '&amp;')
@@ -212,6 +235,22 @@ function formatCateringReminder(order) {
     lines.push(`<${url}|Original message>`);
   }
   if (order.mentions?.length) lines.push('', order.mentions.join(' '));
+  return lines.join('\n');
+}
+
+function formatParsedOrderConfirmation(order, now = new Date()) {
+  const today = getTodayDateString(now, DEFAULT_TIMEZONE);
+  const isToday = order.pickup_date === today;
+  const dateLabel = isToday ? 'today' : formatCalendarDate(order.pickup_date);
+  const when = order.pickup_time
+    ? `${dateLabel} at ${escapeMrkdwn(order.pickup_time)}`
+    : dateLabel;
+  const lines = [
+    `I'll post a reminder here at 9:00 AM Eastern ${isToday ? 'today' : `on ${dateLabel}`}.`,
+    '',
+    `*Catering pickup ${when}*`,
+  ];
+  appendOrderDetails(lines, order);
   return lines.join('\n');
 }
 
@@ -568,6 +607,21 @@ async function postThread(client, message, text) {
   });
 }
 
+async function postAuthorConfirmation(client, message, order) {
+  if (!client || !message.user) return;
+  const text = formatParsedOrderConfirmation(order);
+  const payload = {
+    channel: message.channel,
+    user: message.user,
+    thread_ts: message.ts,
+    text,
+  };
+  if (text.length <= 2900) {
+    payload.blocks = [{ type: 'section', text: { type: 'mrkdwn', text } }];
+  }
+  await client.chat.postEphemeral(payload);
+}
+
 async function processCateringMessage({
   message,
   client,
@@ -662,7 +716,7 @@ async function processCateringMessage({
   }
 
   const permalink = await lookupPermalink(client, message.channel, message.ts);
-  const outcome = await saveOrder(teamId, {
+  const order = {
     id: message.ts,
     channel: message.channel,
     user: message.user || null,
@@ -679,10 +733,20 @@ async function processCateringMessage({
     created_at: new Date().toISOString(),
     status: 'scheduled',
     reminded_at: null,
-  });
+  };
+  const outcome = await saveOrder(teamId, order);
   console.log(
     `Catering message ${message.ts}: ${outcome} ${orderDetails.pickup_date}`,
   );
+  if (outcome !== 'saved') return;
+  try {
+    await postAuthorConfirmation(client, message, order);
+  } catch (err) {
+    console.error(
+      'Catering confirmation failed:',
+      err?.data?.error || err.message,
+    );
+  }
 }
 
 function handleCateringMessage(args) {
@@ -743,6 +807,7 @@ module.exports = {
   isCateringCatchUpWindow,
   reminderStillAhead,
   formatCateringReminder,
+  formatParsedOrderConfirmation,
   isDuplicateCateringOrder,
   extractMentions,
 };
