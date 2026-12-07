@@ -45,6 +45,10 @@ const {
   handleCateringMessage,
   postDueCateringReminders,
   isCateringCatchUpWindow,
+  handleCateringCancel,
+  handleCateringDismiss,
+  CATERING_CANCEL_ACTION,
+  CATERING_DISMISS_ACTION,
 } = require('./catering');
 
 const quizData = require('./quiz-data');
@@ -291,6 +295,30 @@ app.message(async ({ message, logger, client, context }) => {
     }
   } catch (error) {
     logger.error(error);
+  }
+});
+
+app.action(CATERING_DISMISS_ACTION, async ({ ack, respond }) => {
+  await ack();
+  try {
+    await handleCateringDismiss({ respond });
+  } catch (err) {
+    console.error('Catering dismiss failed:', err?.message || err);
+  }
+});
+
+app.action(CATERING_CANCEL_ACTION, async ({ ack, body, respond, context }) => {
+  await ack();
+  const teamId = resolveWorkspaceId({ context, body });
+  try {
+    await handleCateringCancel({
+      teamId,
+      orderId: body.actions?.[0]?.value,
+      userId: body.user?.id,
+      respond,
+    });
+  } catch (err) {
+    console.error('Catering cancel failed:', err?.message || err);
   }
 });
 

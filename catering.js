@@ -16,6 +16,8 @@ const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const DEFAULT_MODEL = 'gpt-4.1-mini';
 const NO_DATE_REPLY =
   "I couldn't tell the pickup date, so I won't post a 9 AM reminder.";
+const CATERING_CANCEL_ACTION = 'catering_cancel';
+const CATERING_DISMISS_ACTION = 'catering_dismiss';
 
 const READABLE_MIME = {
   'image/jpeg': 'image/jpeg',
@@ -167,6 +169,7 @@ function isDuplicateCateringOrder(orders, candidate) {
   if (!candidate.pickup_date || !name || !time) return false;
   return orders.some(
     (order) =>
+      order.status !== 'cancelled' &&
       order.pickup_date === candidate.pickup_date &&
       normalizeName(order.customer_name) === name &&
       normalizeTime(order.pickup_time) === time,
@@ -252,6 +255,32 @@ function formatParsedOrderConfirmation(order, now = new Date()) {
   ];
   appendOrderDetails(lines, order);
   return lines.join('\n');
+}
+
+function confirmationBlocks(order) {
+  const text = formatParsedOrderConfirmation(order);
+  const sectionText = text.length <= 2900 ? text : `${text.slice(0, 2890)}…`;
+  return [
+    { type: 'section', text: { type: 'mrkdwn', text: sectionText } },
+    {
+      type: 'actions',
+      elements: [
+        {
+          type: 'button',
+          action_id: CATERING_DISMISS_ACTION,
+          text: { type: 'plain_text', text: 'Dismiss', emoji: true },
+          value: order.id,
+        },
+        {
+          type: 'button',
+          action_id: CATERING_CANCEL_ACTION,
+          text: { type: 'plain_text', text: 'Cancel', emoji: true },
+          style: 'danger',
+          value: order.id,
+        },
+      ],
+    },
+  ];
 }
 
 function messageDate(ts) {
@@ -609,17 +638,48 @@ async function postThread(client, message, text) {
 
 async function postAuthorConfirmation(client, message, order) {
   if (!client || !message.user) return;
-  const text = formatParsedOrderConfirmation(order);
-  const payload = {
+  await client.chat.postEphemeral({
     channel: message.channel,
     user: message.user,
-    thread_ts: message.ts,
+    text: formatParsedOrderConfirmation(order),
+    blocks: confirmationBlocks(order),
+  });
+}
+
+async function cancelCateringOrder(teamId, orderId, userId) {
+  return withStore(teamId, async () => {
+    const store = await loadStore(teamId);
+    const order = store.orders.find((item) => item.id === orderId);
+    if (!order) return 'missing';
+    if (order.user && userId && order.user !== userId) return 'forbidden';
+    if (order.status === 'reminded') return 'reminded';
+    if (order.status === 'cancelled') return 'cancelled';
+    order.status = 'cancelled';
+    order.cancelled_at = new Date().toISOString();
+    await saveStore(teamId, store);
+    return 'cancelled';
+  });
+}
+
+async function handleCateringDismiss({ respond }) {
+  if (!respond) return;
+  await respond({ delete_original: true });
+}
+
+async function handleCateringCancel({ teamId, orderId, userId, respond }) {
+  if (!teamId || !orderId || !respond) return;
+  const result = await cancelCateringOrder(teamId, orderId, userId);
+  const text = {
+    cancelled: 'Cancelled. No 9 AM reminder will be posted for this order.',
+    reminded: 'This reminder was already posted.',
+    missing: 'That reminder could not be found.',
+    forbidden: 'Only the person who posted the order can cancel it.',
+  }[result];
+  if (!text) return;
+  await respond({
+    replace_original: result !== 'forbidden',
     text,
-  };
-  if (text.length <= 2900) {
-    payload.blocks = [{ type: 'section', text: { type: 'mrkdwn', text } }];
-  }
-  await client.chat.postEphemeral(payload);
+  });
 }
 
 async function processCateringMessage({
@@ -808,6 +868,11 @@ module.exports = {
   reminderStillAhead,
   formatCateringReminder,
   formatParsedOrderConfirmation,
+  confirmationBlocks,
+  CATERING_CANCEL_ACTION,
+  CATERING_DISMISS_ACTION,
+  handleCateringCancel,
+  handleCateringDismiss,
   isDuplicateCateringOrder,
   extractMentions,
 };
